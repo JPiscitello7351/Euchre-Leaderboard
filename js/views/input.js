@@ -1,7 +1,8 @@
 import { supabase } from '../data.js';
 import { seasonFor, sortGames } from '../stats.js';
-import { esc, formatDate } from '../format.js';
+import { esc, formatDate, playerName } from '../format.js';
 import { isMemberOn } from '../members.js';
+import { confirmModal } from '../modal.js';
 
 // Game Input edits one date + format at a time: every league game from that
 // day is loaded into a draft, edited here, and saved together with
@@ -65,6 +66,80 @@ function problems(game, league) {
   return out;
 }
 
+// ---- Before-save preview ----
+// Works on the database/payload game shape: { id, team_a_points,
+// team_b_points, players: [{ team, seat, player_id, guest_name, idiot_points }] }.
+
+const seatName = (p, league) =>
+  p.player_id == null ? (p.guest_name?.trim() || 'Guest') : playerName(league, p.player_id);
+
+const lineup = (game, league) => {
+  const side = (team) =>
+    game.players
+      .filter((p) => p.team === team)
+      .sort((a, b) => a.seat - b.seat)
+      .map((p) => seatName(p, league))
+      .join(' & ');
+  return `${side('A')} ${game.team_a_points}–${game.team_b_points} ${side('B')}`;
+};
+
+// Compare the day's saved games with the draft about to be saved. Games are
+// matched by id (new games have none); game order follows the draft.
+function diffDay(original, draft, league) {
+  const byId = new Map(original.map((g) => [g.id, g]));
+  const draftIds = new Set(draft.map((g) => g.id).filter((id) => id != null));
+  const added = [];
+  const changed = [];
+  const removed = [];
+
+  draft.forEach((pg, i) => {
+    const og = pg.id != null && byId.get(pg.id);
+    if (!og) {
+      added.push({ pos: i + 1, text: lineup(pg, league) });
+      return;
+    }
+    const diffs = [];
+    if (og.team_a_points !== pg.team_a_points) diffs.push(`Team A score ${og.team_a_points} → ${pg.team_a_points}`);
+    if (og.team_b_points !== pg.team_b_points) diffs.push(`Team B score ${og.team_b_points} → ${pg.team_b_points}`);
+    for (const p of pg.players) {
+      const o = og.players.find((q) => q.team === p.team && q.seat === p.seat);
+      const now = seatName(p, league);
+      if (!o) {
+        diffs.push(`${p.team}${p.seat}: added ${now}`);
+        continue;
+      }
+      if (seatName(o, league) !== now) diffs.push(`${p.team}${p.seat}: ${seatName(o, league)} → ${now}`);
+      if ((o.idiot_points || 0) !== (p.idiot_points || 0)) diffs.push(`${now} idiot points ${o.idiot_points || 0} → ${p.idiot_points || 0}`);
+    }
+    if (diffs.length) changed.push({ pos: i + 1, text: lineup(pg, league), diffs });
+  });
+
+  for (const og of original) if (!draftIds.has(og.id)) removed.push({ text: lineup(og, league) });
+
+  // Relative order of the games that exist both before and after.
+  const keptBefore = original.filter((g) => draftIds.has(g.id)).map((g) => g.id);
+  const keptAfter = draft.filter((g) => g.id != null && byId.has(g.id)).map((g) => g.id);
+  const orderChanged = JSON.stringify(keptBefore) !== JSON.stringify(keptAfter);
+
+  return { added, changed, removed, orderChanged };
+}
+
+function changesHtml(d) {
+  const list = (items) => `<ul class="diff-list">${items.join('')}</ul>`;
+  const parts = [];
+  if (d.added.length)
+    parts.push(`<h4 class="diff-add">Added (${d.added.length})</h4>` +
+      list(d.added.map((a) => `<li><strong>Game ${a.pos}:</strong> ${esc(a.text)}</li>`)));
+  if (d.changed.length)
+    parts.push(`<h4 class="diff-change">Changed (${d.changed.length})</h4>` +
+      list(d.changed.map((c) => `<li><strong>Game ${c.pos}:</strong> ${esc(c.text)}<ul class="diff-sub">${c.diffs.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></li>`)));
+  if (d.removed.length)
+    parts.push(`<h4 class="diff-remove">Removed (${d.removed.length})</h4>` +
+      list(d.removed.map((r) => `<li>${esc(r.text)}</li>`)));
+  if (d.orderChanged) parts.push('<p class="muted">Game order changed.</p>');
+  return parts.length ? parts.join('') : '<p>No changes to save.</p>';
+}
+
 export function render(el, league, { reload }) {
   if (!state.draft || !state.dirty) loadDraft(league);
   const readOnly = league.source !== 'Supabase';
@@ -126,14 +201,14 @@ export function render(el, league, { reload }) {
             <button type="button" data-remove="${gi}" aria-label="Remove game ${gi + 1}">✕</button>
           </td>
         </tr>
-        ${allProblems[gi].length ? `<tr class="problem-row"><td colspan="${columns}">Game ${gi + 1}: ${allProblems[gi].map(esc).join(' ')}</td></tr>` : ''}`).join('')}
+        <tr class="problem-row" ${allProblems[gi].length ? '' : 'hidden'}><td colspan="${columns}">${allProblems[gi].length ? `Game ${gi + 1}: ${esc(allProblems[gi].join(' '))}` : ''}</td></tr>`).join('')}
       </tbody>
     </table></div>` : ''}
 
     <div class="inline-form sticky-actions">
       <button type="button" id="gi-add">+ Add game</button>
       <span class="spacer"></span>
-      ${state.dirty ? '<span class="muted">Unsaved changes</span>' : ''}
+      <span class="muted" id="gi-dirty" ${state.dirty ? '' : 'hidden'}>Unsaved changes</span>
       <button type="button" id="gi-discard" ${state.dirty ? '' : 'disabled'}>Discard changes</button>
       <button type="button" class="primary" id="gi-save" ${readOnly || !state.dirty || allProblems.some((p) => p.length) ? 'disabled' : ''}>Save ${esc(formatDate(state.date))}</button>
     </div>`;
@@ -142,6 +217,27 @@ export function render(el, league, { reload }) {
   const change = () => {
     state.dirty = true;
     rerender();
+  };
+  // Update validation state in place, without rebuilding the table, so the
+  // field you're typing in (and the one you're about to click) survive.
+  const refreshValidation = () => {
+    const probs = state.draft.map((g) => problems(g, league));
+    const rows = el.querySelectorAll('.game-row');
+    const probRows = el.querySelectorAll('.problem-row');
+    probs.forEach((p, gi) => {
+      rows[gi]?.classList.toggle('has-problems', p.length > 0);
+      const pr = probRows[gi];
+      if (!pr) return;
+      pr.hidden = p.length === 0;
+      pr.querySelector('td').textContent = p.length ? `Game ${gi + 1}: ${p.join(' ')}` : '';
+    });
+    el.querySelector('#gi-dirty').hidden = !state.dirty;
+    el.querySelector('#gi-discard').disabled = !state.dirty;
+    el.querySelector('#gi-save').disabled = readOnly || !state.dirty || probs.some((p) => p.length);
+  };
+  const liveChange = () => {
+    state.dirty = true;
+    refreshValidation();
   };
   const leaveOk = () => !state.dirty || confirm('Discard unsaved changes for this date?');
 
@@ -164,9 +260,9 @@ export function render(el, league, { reload }) {
     });
   }
   for (const input of el.querySelectorAll('[data-field]')) {
-    input.addEventListener('change', () => {
+    const field = input.dataset.field;
+    const apply = () => {
       const game = state.draft[Number(input.dataset.g)];
-      const field = input.dataset.field;
       if (input.dataset.s !== undefined) {
         const seat = game.seats[Number(input.dataset.s)];
         seat[field] = field === 'idiot_points' ? Number(input.value || 0) : input.value;
@@ -174,8 +270,16 @@ export function render(el, league, { reload }) {
       } else {
         game[field] = input.value === '' ? '' : Number(input.value);
       }
-      change();
-    });
+    };
+    // Player picks change the row's shape (guest box, dropdown options), so
+    // they trigger a full re-render. Score / idiot-point / guest-name edits
+    // update live without one, so focus stays put when clicking or tabbing
+    // between boxes.
+    if (field === 'pick') {
+      input.addEventListener('change', () => { apply(); change(); });
+    } else {
+      input.addEventListener('input', () => { apply(); liveChange(); });
+    }
   }
   for (const btn of el.querySelectorAll('[data-move]')) {
     btn.addEventListener('click', () => {
@@ -204,7 +308,6 @@ export function render(el, league, { reload }) {
     rerender();
   });
   el.querySelector('#gi-save').addEventListener('click', async (e) => {
-    e.target.disabled = true;
     const payload = state.draft.map((g) => ({
       id: g.id,
       team_a_points: g.team_a_points,
@@ -217,6 +320,17 @@ export function render(el, league, { reload }) {
         idiot_points: s.idiot_points,
       })),
     }));
+
+    // Confirm exactly what's being written before touching the database.
+    const original = sortGames(league.games.filter((g) => g.played_on === state.date && g.format === state.format && !g.tournament_id));
+    const confirmed = await confirmModal({
+      title: `Save ${formatDate(state.date)}?`,
+      content: changesHtml(diffDay(original, payload, league)),
+      confirmLabel: `Save ${payload.length} game${payload.length === 1 ? '' : 's'}`,
+    });
+    if (!confirmed) return;
+
+    e.target.disabled = true;
     const { error } = await supabase.rpc('save_day', { p_played_on: state.date, p_format: state.format, p_games: payload });
     if (error) {
       state.message = { ok: false, text: `Not saved: ${error.message}` };

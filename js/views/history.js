@@ -1,4 +1,5 @@
 import { seasonFor, sortGames } from '../stats.js';
+import { eloGameDeltas } from '../elo.js';
 import { esc, formatDate, playerLink, tournamentTitle } from '../format.js';
 
 // Every game as one table row, laid out like the league spreadsheets:
@@ -24,6 +25,14 @@ function notes(league, game) {
 
 export function render(el, league) {
   const tournamentsById = new Map(league.tournaments.map((t) => [t.id, t]));
+  // All-time Elo change per game (replayed over the whole format history).
+  const eloDeltas = eloGameDeltas(league.games.filter((g) => g.format === state.format));
+  const eloBadge = (game, side) => {
+    const d = eloDeltas.get(game.id);
+    if (!d) return '';
+    const v = Math.round(d[side]);
+    return `<span class="elo-delta ${v >= 0 ? 'pos' : 'neg'}" title="Elo change">${v >= 0 ? '+' : ''}${v}</span>`;
+  };
   const perTeam = state.format / 2;
   const games = sortGames(league.games)
     .filter((g) => g.format === state.format)
@@ -78,8 +87,8 @@ export function render(el, league) {
             ${i === 0 ? `<th scope="rowgroup" rowspan="${dayGames.length}" class="date-cell">${formatDate(day)}${g.tournament_id ? `<br><span class="badge">${esc(tournamentTitle(league, tournamentsById.get(g.tournament_id)))}</span>` : ''}</th>` : ''}
             <td class="muted">${i + 1}</td>
             ${teamCells(g, 'A', aWon)}
-            <td class="score-cell ${aWon ? 'won' : ''}">${g.team_a_points}</td>
-            <td class="score-cell ${aWon ? '' : 'won'}">${g.team_b_points}</td>
+            <td class="score-cell ${aWon ? 'won' : ''}">${g.team_a_points}${eloBadge(g, 'a')}</td>
+            <td class="score-cell ${aWon ? '' : 'won'}">${g.team_b_points}${eloBadge(g, 'b')}</td>
             ${teamCells(g, 'B', !aWon)}
             <td class="notes-cell">${notes(league, g)}</td>
           </tr>`;

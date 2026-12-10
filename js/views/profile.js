@@ -1,4 +1,5 @@
 import { leaderboard, pairStats, seasonFor, sortGames, GUEST } from '../stats.js';
+import { computeElo } from '../elo.js';
 import { isCurrentMember, rankedIn } from '../members.js';
 import { playerBlurb } from '../blurb.js';
 import { esc, playerName, playerLink, num, signed, pct, formatDate } from '../format.js';
@@ -28,9 +29,14 @@ export function render(el, league) {
     games: formatGames.filter((g) => seasonFor(g.played_on, league.seasons)?.id === s.id),
   }))];
   const seasonRows = scopes
-    .map((s) => ({ name: s.name, row: s.games.length ? leaderboard(s.games, { isRanked: rankedIn(league, s.season) }).find((r) => r.key === me) : null }))
+    .map((s) => ({
+      name: s.name,
+      row: s.games.length ? leaderboard(s.games, { isRanked: rankedIn(league, s.season) }).find((r) => r.key === me) : null,
+      elo: s.games.length ? computeElo(s.games).get(me) : null,
+    }))
     .filter((s) => s.row);
   const overall = seasonRows[0]?.row;
+  const eloAll = seasonRows[0]?.elo; // the "All time" scope is first
 
   let partners = [];
   let opponents = [];
@@ -82,9 +88,11 @@ export function render(el, league) {
             ${about.weaknesses.map((t) => `<li><strong>${esc(t.label)}.</strong> ${esc(t.detail)}</li>`).join('')}
           </ul></div>
         </div>
+        ${about.hotTake ? `<p class="hot-take">🔥 ${esc(about.hotTake)}</p>` : ''}
       </section>` : ''}
       <div class="stat-cards">
         ${card('Record', `${overall.wins}–${overall.losses}`, `${overall.games} games · all time`)}
+        ${card('ELO', num(eloAll, 0), 'All time · starts at 1000')}
         ${card('Win %', pct(overall.winPct), overall.rank ? `Rank ${overall.rank} all time` : 'Unranked (former member)')}
         ${card('PPG', num(overall.ppg), `${signed(overall.ppgPlusMinus)} vs league`)}
         ${card('Synergy', signed(overall.avgSynergy), `Expected diff ${signed(overall.avgExpectedDiff)}`)}
@@ -96,8 +104,8 @@ export function render(el, league) {
       <section class="panel">
         <h3>By season</h3>
         <div class="table-wrap"><table class="stats">
-          <thead><tr><th scope="col" class="name-col">Season</th><th scope="col">Rank</th><th scope="col">W</th><th scope="col">L</th><th scope="col">Win %</th><th scope="col">GB</th><th scope="col">PPG</th><th scope="col">IPPG</th><th scope="col">Avg Diff</th><th scope="col">Synergy</th><th scope="col">SoS</th></tr></thead>
-          <tbody>${seasonRows.map(({ name, row: r }) => `<tr><th scope="row">${esc(name)}</th><td>${r.rank ?? '–'}</td><td>${r.wins}</td><td>${r.losses}</td><td>${pct(r.winPct)}</td><td>${num(r.gamesBehind, 1)}</td><td>${num(r.ppg)}</td><td>${num(r.idiotPpg)}</td><td>${signed(r.avgPointDiff)}</td><td>${signed(r.avgSynergy)}</td><td>${num(r.sos, 3)}</td></tr>`).join('')}</tbody>
+          <thead><tr><th scope="col" class="name-col">Season</th><th scope="col">Rank</th><th scope="col" title="Elo rating: all-time on the All time row, quarterly (resets each season) on season rows">ELO</th><th scope="col">W</th><th scope="col">L</th><th scope="col">Win %</th><th scope="col">GB</th><th scope="col">PPG</th><th scope="col">IPPG</th><th scope="col">Avg Diff</th><th scope="col">Synergy</th><th scope="col">SoS</th></tr></thead>
+          <tbody>${seasonRows.map(({ name, row: r, elo }) => `<tr><th scope="row">${esc(name)}</th><td>${r.rank ?? '–'}</td><td>${num(elo, 0)}</td><td>${r.wins}</td><td>${r.losses}</td><td>${pct(r.winPct)}</td><td>${num(r.gamesBehind, 1)}</td><td>${num(r.ppg)}</td><td>${num(r.idiotPpg)}</td><td>${signed(r.avgPointDiff)}</td><td>${signed(r.avgSynergy)}</td><td>${num(r.sos, 3)}</td></tr>`).join('')}</tbody>
         </table></div>
       </section>
 

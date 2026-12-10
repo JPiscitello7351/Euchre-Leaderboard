@@ -155,6 +155,31 @@ export function rankedOnly(rows) {
   return kept;
 }
 
+// Standing / wins / win% after each game-night, for the Leaderboard charts.
+// Recomputes the board on a growing prefix of games (the data set is small).
+// Returns Map(key -> value[]) aligned to `dates`; entries are null before a
+// player's first game.
+export function progressionByNight(games, { isRanked = () => true } = {}) {
+  const sorted = sortGames(games);
+  const dates = [...new Set(sorted.map((g) => g.played_on))];
+  const winsByKey = new Map();
+  const winPctByKey = new Map();
+  const rankByKey = new Map();
+  const ensure = (m, k) => {
+    if (!m.has(k)) m.set(k, new Array(dates.length).fill(null));
+    return m.get(k);
+  };
+  dates.forEach((d, di) => {
+    const board = leaderboard(sorted.filter((g) => g.played_on <= d), { isRanked });
+    for (const r of board) {
+      ensure(winsByKey, r.key)[di] = r.wins;
+      ensure(winPctByKey, r.key)[di] = r.winPct;
+      if (r.rank !== null) ensure(rankByKey, r.key)[di] = r.rank;
+    }
+  });
+  return { dates, winsByKey, winPctByKey, rankByKey };
+}
+
 // results: chronological booleans (true = win).
 function streaks(results) {
   let longestWin = 0;
