@@ -1,5 +1,6 @@
-import { standings, SCORING } from '../tournament.js';
+import { standings, SCORING, tournamentProgression } from '../tournament.js';
 import { sortGames } from '../stats.js';
+import { lineChart, bumpChart, barChart, palette, chartPicker } from '../charts.js';
 import { esc, playerName, playerLink, formatDate, num, tournamentTitle } from '../format.js';
 
 const state = { tournamentId: null };
@@ -50,12 +51,31 @@ export function render(el, league) {
   const recorded = t.schedule?.recorded_standings;
 
   let body;
+  let chartDefs = [];
   if (games.length) {
     const rows = standings(games);
     const champ = rows[0];
     // Tournaments run in the app are finished once every finals table is saved.
     const slots = t.schedule?.finals?.rounds.reduce((n, r) => n + r.tables.length, 0);
     const finished = !t.schedule?.prelim || (slots !== undefined && games.filter((g) => g.tournament_phase === 'final').length === slots);
+
+    const prog = tournamentProgression(games);
+    const colors = palette(prog.keys.length);
+    const lineSeries = (map) => prog.keys.map((k, i) => ({ name: playerName(league, k), color: colors[i], values: map.get(k) }));
+    const barItems = (field) => rows
+      .map((r) => ({ name: playerName(league, r.key), value: r[field] }))
+      .filter((it) => it.value > 0)
+      .sort((a, b) => b.value - a.value);
+    chartDefs = prog.labels.length ? [
+      { label: 'Points behind leader by round', html: lineChart({ title: 'Points behind leader by round (0 = leading)', xLabels: prog.labels, series: lineSeries(prog.behindByKey), integerY: true, invertY: true }) },
+      { label: 'Cumulative points by round', html: lineChart({ title: 'Cumulative points by round', xLabels: prog.labels, series: lineSeries(prog.cumByKey), integerY: true }) },
+      { label: 'Standing after each round', html: bumpChart({ title: 'Standing after each round (1 = leader)', xLabels: prog.labels, series: lineSeries(prog.ranksByKey) }) },
+      { label: 'Player totals (sets, loners, idiot points)', html: `<div class="chart-grid">
+          ${barChart({ title: 'Sets (euchres)', items: barItems('sets'), color: '#2f6fed' })}
+          ${barChart({ title: 'Loners (alone wins)', items: barItems('aloneWins'), color: '#1d6b34' })}
+          ${barChart({ title: 'Idiot points', items: barItems('idiotPoints'), color: '#9b1c1c' })}
+        </div>` },
+    ] : [];
     body = `
       <div class="stat-cards">
         <div class="stat-card champion"><div class="label">${finished ? 'Champion' : 'Leader (in progress)'}</div><div class="value">${finished ? '🏆 ' : ''}${esc(playerName(league, champ.key))}</div><div class="sub">${champ.total} points</div></div>
@@ -97,6 +117,7 @@ export function render(el, league) {
           ${tournaments.map((x) => `<option value="${x.id}" ${x.id === t.id ? 'selected' : ''}>${esc(tournamentTitle(league, x))}</option>`).join('')}
         </select>
       </label>
+      ${chartDefs.length ? '<button type="button" id="tr-charts">📊 Charts</button>' : ''}
     </div>
     <p class="muted">${formatDate(t.held_on)}</p>
     ${body}`;
@@ -105,4 +126,6 @@ export function render(el, league) {
     state.tournamentId = Number(e.target.value);
     render(el, league);
   });
+  el.querySelector('#tr-charts')?.addEventListener('click', () =>
+    chartPicker({ title: `${tournamentTitle(league, t)} charts`, charts: chartDefs }));
 }

@@ -33,6 +33,24 @@ body {
   letter-spacing: 0.02em;
 }
 
+/* Admin lock/unlock control, top-right of the header. */
+.admin-lock {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  padding: 5px 10px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #e6e6e6;
+  background: transparent;
+  border: 1px solid rgba(230, 230, 230, 0.4);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.admin-lock:hover { color: var(--cat-yellow); border-color: var(--cat-yellow); }
+.admin-lock[aria-pressed="true"] { color: var(--cat-yellow); border-color: var(--cat-yellow); }
+.passcode-input { display: block; width: 100%; margin-top: 10px; }
+
 /* Tabs scroll sideways on phones instead of wrapping into several rows. */
 .tabs {
   display: flex;
@@ -334,15 +352,16 @@ body.tm-focus .view-body { flex: 1; display: flex; flex-direction: column; }
 body.tm-focus ol.round-cards {
   flex: 1;
   align-content: safe center;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  /* Keep the tables stacked (one per row) in fullscreen, same as windowed. */
+  grid-template-columns: 1fr;
   gap: 20px;
   padding-bottom: 10px;
 }
-/* Bigger cards with the two teams stacked. */
+/* Bigger cards with the two teams side by side. */
 body.tm-focus .round-card { font-size: 1.3rem; padding: 12px 16px; border-width: 3px; }
 body.tm-focus .round-card-head .table-no { font-size: 1.7rem; }
 body.tm-focus .round-card-head button { font-size: 1.15rem; padding: 10px 20px; }
-body.tm-focus .card-teams { grid-template-columns: 1fr; gap: 4px; }
+body.tm-focus .card-teams { grid-template-columns: 1fr auto 1fr; gap: 12px; }
 body.tm-focus .round-card-head { margin-bottom: 8px; }
 body.tm-focus .round-card-head .table-no { white-space: nowrap; }
 body.tm-focus .card-vs { justify-self: center; font-size: 1.2rem; }
@@ -433,6 +452,85 @@ table.matrix thead a.player-link { color: inherit; }
 .panel.about h4 { margin: 0 0 6px; font-size: 1rem; text-transform: uppercase; letter-spacing: 0.04em; }
 .panel.about .strengths-head { color: #1d6b34; }
 .panel.about .weaknesses-head { color: #9b1c1c; }
+.panel.about .hot-take { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--border); font-style: italic; font-size: 1.05rem; }
 ul.traits { margin: 0 0 10px; padding-left: 18px; }
 ul.traits li { margin-bottom: 6px; line-height: 1.45; }
 ul.traits li::marker { color: var(--muted); }
+
+/* Reusable modal (js/modal.js) */
+dialog.modal {
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  max-width: min(640px, calc(100vw - 32px));
+  width: 100%;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+}
+dialog.modal.wide { max-width: min(920px, calc(100vw - 32px)); }
+dialog.modal::backdrop { background: rgba(0, 0, 0, 0.5); }
+.modal-card { display: flex; flex-direction: column; max-height: calc(100vh - 64px); }
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.modal-head h3 { margin: 0; }
+.modal-close {
+  border: 0;
+  background: none;
+  padding: 4px 8px;
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+  color: var(--muted);
+}
+.modal-close:hover { color: var(--text); }
+.modal-body { padding: 14px 16px; overflow-y: auto; }
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
+}
+
+/* Game Input before-save preview */
+.modal-body h4 { margin: 10px 0 4px; font-size: 0.95rem; text-transform: uppercase; letter-spacing: 0.04em; }
+.modal-body h4:first-child { margin-top: 0; }
+.modal-body h4.diff-add { color: #1d6b34; }
+.modal-body h4.diff-change { color: #8a5a00; }
+.modal-body h4.diff-remove { color: #9b1c1c; }
+ul.diff-list { margin: 0; padding-left: 18px; }
+ul.diff-list > li { margin-bottom: 5px; line-height: 1.4; }
+ul.diff-sub { margin: 2px 0 0; padding-left: 18px; color: var(--muted); font-size: 0.95rem; }
+
+/* Elo change badge under scores in Game History */
+.elo-delta { display: block; font-size: 0.72rem; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 2px; }
+
+/* Charts (js/charts.js) */
+.chart-picker-label { display: flex; align-items: center; gap: 8px; font-weight: 600; margin-bottom: 12px; }
+.chart-svg .pt-hit { cursor: pointer; }
+.chart-tip { position: fixed; z-index: 100; pointer-events: none; background: #000; color: #fff; padding: 3px 8px; border-radius: 4px; font-size: 0.8rem; white-space: nowrap; transform: translate(12px, -50%); }
+.chart-picker-body figure.chart { border: 0; padding: 0; background: none; }
+.chart-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
+figure.chart { margin: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+figure.chart figcaption { font-weight: 700; margin-bottom: 6px; }
+.chart-svg-wrap { overflow-x: auto; }
+.chart-svg { width: 100%; height: auto; display: block; min-width: 280px; }
+.chart-svg .axis { stroke: var(--muted); stroke-width: 1; }
+.chart-svg .grid { stroke: var(--border); stroke-width: 1; }
+.chart-svg .y-lab, .chart-svg .x-lab { fill: var(--muted); font-size: 11px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; font-size: 0.85rem; }
+.legend-item { display: inline-flex; align-items: center; gap: 5px; }
+.legend .swatch { width: 11px; height: 11px; border-radius: 2px; display: inline-block; }
+.bar-chart { display: flex; flex-direction: column; gap: 5px; }
+.bar-row { display: grid; grid-template-columns: minmax(70px, 25%) 1fr auto; align-items: center; gap: 8px; }
+.bar-label { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bar-track { background: var(--bg); border-radius: 4px; height: 16px; overflow: hidden; }
+.bar-fill { display: block; height: 100%; border-radius: 4px; }
+.bar-value { font-variant-numeric: tabular-nums; min-width: 2em; text-align: right; }

@@ -67,3 +67,80 @@ export function standings(games) {
 export function prelimStandings(games) {
   return standings(games.filter((g) => g.tournament_phase !== 'final'));
 }
+
+// Round-by-round progression for charts. Rounds run prelims first (by round
+// number) then finals. Returns:
+//   labels: ['P1','P2',...,'F1',...]
+//   keys:   player keys that appear
+//   cumByKey:   Map(key -> cumulative tournament score after each round;
+//               null before a player's first round, flat on rounds they sit out)
+//   ranksByKey: Map(key -> standing (1 = leader) after each round; null until
+//               they've played)
+//   behindByKey: Map(key -> points behind the leader after each round; 0 for
+//               whoever is leading, null until they've played)
+export function tournamentProgression(games) {
+  const sorted = sortGames(games);
+  const roundKey = (g) => `${g.tournament_phase}-${g.tournament_round}`;
+  const order = [];
+  const seen = new Set();
+  for (const g of sorted) {
+    if (seen.has(roundKey(g))) continue;
+    seen.add(roundKey(g));
+    order.push({ phase: g.tournament_phase, round: g.tournament_round, key: roundKey(g) });
+  }
+  order.sort((a, b) => (a.phase === 'final') - (b.phase === 'final') || a.round - b.round);
+  const labels = order.map((o) => `${o.phase === 'final' ? 'F' : 'P'}${o.round}`);
+  const roundIndex = new Map(order.map((o, i) => [o.key, i]));
+
+  const keys = new Set();
+  const gained = new Map();
+  const played = new Map();
+  const slot = (map, key, fill) => {
+    if (!map.has(key)) map.set(key, new Array(order.length).fill(fill));
+    return map.get(key);
+  };
+
+  for (const g of sorted) {
+    const ri = roundIndex.get(roundKey(g));
+    for (const team of ['A', 'B']) {
+      const pts = team === 'A' ? g.team_a_points : g.team_b_points;
+      const against = team === 'A' ? g.team_b_points : g.team_a_points;
+      const sets = (team === 'A' ? g.team_a_sets : g.team_b_sets) ?? 0;
+      const won = pts > against;
+      for (const seat of g.players.filter((p) => p.team === team)) {
+        const key = keyOf(seat);
+        keys.add(key);
+        const score =
+          SCORING.point * pts + SCORING.set * sets + SCORING.alone * seat.alone_wins +
+          (won ? SCORING.win : 0) + SCORING.idiot * seat.idiot_points;
+        slot(gained, key, 0)[ri] += score;
+        slot(played, key, false)[ri] = true;
+      }
+    }
+  }
+
+  const cumByKey = new Map();
+  for (const key of keys) {
+    let run = 0;
+    let started = false;
+    cumByKey.set(key, order.map((_, i) => {
+      if (played.get(key)[i]) { run += gained.get(key)[i]; started = true; return run; }
+      return started ? run : null;
+    }));
+  }
+
+  const ranksByKey = new Map([...keys].map((k) => [k, new Array(order.length).fill(null)]));
+  const behindByKey = new Map([...keys].map((k) => [k, new Array(order.length).fill(null)]));
+  order.forEach((_, i) => {
+    const present = [...keys].filter((k) => cumByKey.get(k)[i] != null);
+    present
+      .sort((a, b) => cumByKey.get(b)[i] - cumByKey.get(a)[i] || String(a).localeCompare(String(b)))
+      .forEach((k, idx) => (ranksByKey.get(k)[i] = idx + 1));
+    if (present.length) {
+      const leader = Math.max(...present.map((k) => cumByKey.get(k)[i]));
+      for (const k of present) behindByKey.get(k)[i] = leader - cumByKey.get(k)[i];
+    }
+  });
+
+  return { labels, keys: [...keys], cumByKey, ranksByKey, behindByKey };
+}

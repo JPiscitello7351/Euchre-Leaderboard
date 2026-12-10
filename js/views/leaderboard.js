@@ -1,6 +1,13 @@
-import { leaderboard, rankedOnly, seasonFor } from '../stats.js';
+import { leaderboard, rankedOnly, seasonFor, progressionByNight } from '../stats.js';
+import { computeElo, eloTimeline } from '../elo.js';
+import { lineChart, bumpChart, palette, chartPicker } from '../charts.js';
 import { rankedIn } from '../members.js';
 import { esc, playerName, playerLink, num, signed, pct, int } from '../format.js';
+
+const shortDate = (iso) => {
+  const [, m, d] = iso.split('-');
+  return `${Number(m)}/${Number(d)}`;
+};
 
 // label, tooltip, value -> text. `lowIsGood` columns sort ascending first.
 const COLUMNS = [
@@ -9,6 +16,8 @@ const COLUMNS = [
   { id: 'wins', label: 'W', tip: 'Wins', fmt: int },
   { id: 'losses', label: 'L', tip: 'Losses', fmt: int, lowIsGood: true },
   { id: 'winPct', label: 'Win %', tip: 'Wins ÷ games', fmt: pct },
+  { id: 'eloAll', label: 'ELO', tip: 'All-time Elo rating for this format. Starts at 1000; team-averaged, K=24.', fmt: (v) => num(v, 0) },
+  { id: 'eloQtr', label: 'Q-ELO', tip: 'Quarterly Elo: resets to 1000 each season (equals all-time ELO when viewing All time).', fmt: (v) => num(v, 0) },
   { id: 'gamesBehind', label: 'GB', tip: 'Games behind: straight wins needed to match the leader’s win %', fmt: (v) => num(v, 1), lowIsGood: true },
   { id: 'pointsFor', label: 'PF', tip: 'Points for (your team’s points)', fmt: int },
   { id: 'pointsAgainst', label: 'PA', tip: 'Points against', fmt: int, lowIsGood: true },
@@ -54,7 +63,16 @@ export function render(el, league) {
     (g) => g.format === state.format && (!season || seasonFor(g.played_on, league.seasons)?.id === season.id)
   );
   const isRanked = rankedIn(league, season);
-  let rows = rankedOnly(leaderboard(games, { isRanked })).map((r) => ({ ...r, name: playerName(league, r.key) }));
+  // All-time Elo spans every game of this format; quarterly Elo uses just the
+  // selected scope (which already equals all-time when "All time" is picked).
+  const eloAll = computeElo(league.games.filter((g) => g.format === state.format));
+  const eloQtr = computeElo(games);
+  let rows = rankedOnly(leaderboard(games, { isRanked })).map((r) => ({
+    ...r,
+    name: playerName(league, r.key),
+    eloAll: eloAll.get(r.key),
+    eloQtr: eloQtr.get(r.key),
+  }));
 
   if (state.sort) {
     const { id, dir } = state.sort;
@@ -67,6 +85,25 @@ export function render(el, league) {
       if (y === null || y === undefined) return -1;
       return (typeof x === 'string' ? x.localeCompare(y) : x - y) * dir;
     });
+  }
+
+  // Progression charts for the selected scope (needs at least two nights),
+  // shown on demand in a popup.
+  let chartDefs = [];
+  const nights = new Set(games.map((g) => g.played_on));
+  if (rows.length && nights.size >= 2) {
+    const colors = palette(rows.length);
+    const elo = eloTimeline(games);
+    const prog = progressionByNight(games, { isRanked });
+    const xLabels = elo.dates.map(shortDate);
+    const blanks = new Array(elo.dates.length).fill(null);
+    const series = (map) => rows.map((r, i) => ({ name: r.name, color: colors[i], values: map.get(r.key) ?? blanks }));
+    chartDefs = [
+      { label: 'ELO progression', html: lineChart({ title: 'ELO progression', xLabels, series: series(elo.byKey) }) },
+      { label: 'Standing by night', html: bumpChart({ title: 'Standing by night (1 = top)', xLabels, series: series(prog.rankByKey) }) },
+      { label: 'Cumulative wins', html: lineChart({ title: 'Cumulative wins', xLabels, series: series(prog.winsByKey), integerY: true }) },
+      { label: 'Win % trend', html: lineChart({ title: 'Win % trend', xLabels, series: series(prog.winPctByKey), yFormat: (v) => `${Math.round(v * 100)}%` }) },
+    ];
   }
 
   const seasons = [...league.seasons].reverse();
@@ -82,6 +119,7 @@ export function render(el, league) {
         ${[4, 6].map((f) => `<button type="button" data-format="${f}" aria-pressed="${state.format === f}">${f}-handed</button>`).join('')}
       </div>
       <span class="muted">${games.length} game${games.length === 1 ? '' : 's'}</span>
+      ${chartDefs.length ? '<button type="button" id="lb-charts">📊 Charts</button>' : ''}
     </div>
     ${
       rows.length === 0
@@ -98,6 +136,9 @@ export function render(el, league) {
             }).join('')}</tr>`).join('')}</tbody>
           </table></div>`
     }`;
+
+  el.querySelector('#lb-charts')?.addEventListener('click', () =>
+    chartPicker({ title: season ? `${season.name} progression` : 'All-time progression', charts: chartDefs }));
 
   el.querySelector('#lb-season').addEventListener('change', (e) => {
     state.seasonId = e.target.value === 'all' ? 'all' : Number(e.target.value);

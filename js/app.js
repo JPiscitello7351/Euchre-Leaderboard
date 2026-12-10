@@ -1,5 +1,7 @@
 import { loadLeague } from './data.js';
 import { esc } from './format.js';
+import { isUnlocked, tryUnlock, lock } from './auth.js';
+import { openModal } from './modal.js';
 import * as leaderboardView from './views/leaderboard.js';
 import * as historyView from './views/history.js';
 import * as manageView from './views/manage.js';
@@ -18,7 +20,7 @@ const TABS = [
   { id: 'synergy', label: 'Synergy', view: synergyView },
   { id: 'players', label: 'Player Profile', view: profileView },
   { id: 'tournaments', label: 'Tournament Results', view: tournamentsView },
-  { id: 'tournament-mode', label: 'Tournament Mode', view: tournamentModeView },
+  { id: 'tournament-mode', label: 'Tournament Mode', view: tournamentModeView, admin: true },
   { id: 'input', label: 'Game Input', view: inputView, admin: true },
   { id: 'manage', label: 'Player Management', view: manageView, admin: true },
 ];
@@ -28,9 +30,88 @@ const view = document.getElementById('view');
 let league = null;
 let loadError = null;
 
-nav.innerHTML = TABS.map(
-  (t, i) => `<a role="tab" href="#${t.id}" data-tab="${t.id}"${t.admin && !TABS[i - 1]?.admin ? ' class="first-admin"' : ''}>${t.label}</a>`
-).join('');
+// The admin tabs only appear once unlocked, so the menu is rebuilt whenever
+// the lock state changes.
+function renderNav() {
+  const tabs = TABS.filter((t) => !t.admin || isUnlocked());
+  nav.innerHTML = tabs
+    .map((t, i) => `<a role="tab" href="#${t.id}" data-tab="${t.id}"${t.admin && !tabs[i - 1]?.admin ? ' class="first-admin"' : ''}>${t.label}</a>`)
+    .join('');
+}
+
+// A lock/unlock control in the header.
+const lockBtn = document.createElement('button');
+lockBtn.id = 'admin-lock';
+lockBtn.className = 'admin-lock';
+lockBtn.type = 'button';
+document.querySelector('.site-header').append(lockBtn);
+lockBtn.addEventListener('click', () => (isUnlocked() ? doLock() : unlockFlow()));
+
+function renderLockBtn() {
+  const on = isUnlocked();
+  lockBtn.textContent = on ? '🔓 Admin' : '🔒 Admin';
+  lockBtn.title = on ? 'Lock editing' : 'Unlock editing';
+  lockBtn.setAttribute('aria-pressed', on);
+}
+
+// Ask for the passcode in a modal; loops on a wrong entry until it's correct
+// or cancelled.
+async function unlockFlow() {
+  let error = '';
+  for (;;) {
+    const code = await promptPasscode(error);
+    if (code == null) return; // cancelled
+    if (await tryUnlock(code)) {
+      renderNav();
+      renderLockBtn();
+      render();
+      return;
+    }
+    error = 'Incorrect passcode. Try again.';
+  }
+}
+
+function doLock() {
+  lock();
+  renderNav();
+  renderLockBtn();
+  // If you're on a tab you can no longer access, fall back to the first tab.
+  const tabId = location.hash.slice(1).split('?')[0];
+  if (TABS.find((t) => t.id === tabId)?.admin) location.hash = `#${TABS[0].id}`;
+  else render();
+}
+
+function promptPasscode(error) {
+  const content = document.createElement('div');
+  const hint = document.createElement('p');
+  hint.className = error ? 'error' : 'muted';
+  hint.textContent = error || 'Enter the admin passcode to edit games.';
+  const input = document.createElement('input');
+  input.type = 'password';
+  input.className = 'passcode-input';
+  input.placeholder = 'Passcode';
+  input.setAttribute('aria-label', 'Admin passcode');
+  content.append(hint, input);
+  const result = openModal({
+    title: 'Admin access',
+    content,
+    actions: [
+      { label: 'Cancel', value: false },
+      { label: 'Unlock', value: true, variant: 'primary' },
+    ],
+  });
+  input.focus();
+  // Enter submits the passcode.
+  input.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    input.closest('dialog')?.querySelector('.modal-actions .primary')?.click();
+  });
+  return result.then((ok) => (ok ? input.value : null));
+}
+
+renderNav();
+renderLockBtn();
 
 // The hash is "#tab" or "#tab?name=value" (e.g. #players?p=4).
 export function hashParams() {
@@ -53,6 +134,13 @@ function render() {
   }
 
   const heading = `<h2>${current.label}</h2>`;
+  // Admin tabs reached directly by URL while locked show an unlock prompt
+  // instead of the editor.
+  if (current.admin && !isUnlocked()) {
+    view.innerHTML = `${heading}<p class="placeholder">This section is locked. <button type="button" id="unlock-inline" class="link">Unlock</button> to edit games.</p>`;
+    view.querySelector('#unlock-inline').addEventListener('click', unlockFlow);
+    return;
+  }
   if (loadError) {
     view.innerHTML = `${heading}<p class="error">Couldn’t load league data: ${esc(loadError.message)}</p>`;
   } else if (!league) {
